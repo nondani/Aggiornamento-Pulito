@@ -4,6 +4,11 @@ Una piccola app per Windows che **aggiorna le tue applicazioni** con un clic e p
 
 Usa [winget](https://learn.microsoft.com/windows/package-manager/winget/), il programma di aggiornamento già incluso in Windows 10 e 11. Non installa niente e non serve configurarla.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-scuro.png">
+  <img src="docs/screenshot-chiaro.png" alt="La finestra di Aggiornamento Pulito: a sinistra gli aggiornamenti disponibili, a destra le voci di pulizia con lo spazio occupato" width="800">
+</picture>
+
 ## Cosa fa
 
 **1. Aggiornamenti**
@@ -65,6 +70,7 @@ Usa solo il compilatore C# già incluso in Windows (.NET Framework 4), senza sca
 | `sorgenti/Lanciatore.cs` | Codice del lanciatore .exe |
 | `sorgenti/Crea-Exe.ps1` | Disegna l'icona e compila l'.exe |
 | `sorgenti/icona.ico` | Icona dell'app |
+| `docs/` | Screenshot usati in questa pagina |
 
 Il registro di ogni operazione viene salvato nella cartella `Registro`, accanto allo script (con l'.exe: `%LOCALAPPDATA%\AggiornamentoPulito\Registro`).
 
