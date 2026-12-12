@@ -1,0 +1,10 @@
+# Registri locali: contengono l'elenco delle app installate su questo PC
+Registro/
+
+# L'.exe si pubblica nelle Releases, non nel codice
+*.exe
+
+# File temporanei
+*.tmp
+Thumbs.db
+desktop.ini
