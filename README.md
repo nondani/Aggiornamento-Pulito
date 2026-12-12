@@ -1,8 +1,8 @@
 # Aggiornamento Pulito
 
-Una piccola app per Windows che **aggiorna le tue applicazioni** con un clic e poi **pulisce quello che resta dopo**: installer scaricati, file temporanei, rapporti di errore, icone nuove sul Desktop.
+Una piccola app per Windows che **aggiorna le tue applicazioni e i driver** con un clic e poi **pulisce quello che resta dopo**: installer scaricati, file temporanei, rapporti di errore, icone nuove sul Desktop.
 
-Usa [winget](https://learn.microsoft.com/windows/package-manager/winget/), il programma di aggiornamento già incluso in Windows 10 e 11. Non installa niente e non serve configurarla.
+Usa [winget](https://learn.microsoft.com/windows/package-manager/winget/), il programma di aggiornamento già incluso in Windows 10 e 11, e Windows Update per i driver. Non installa niente e non serve configurarla.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-scuro.png">
@@ -17,6 +17,7 @@ Usa [winget](https://learn.microsoft.com/windows/package-manager/winget/), il pr
 - Toglie dal Desktop le icone nuove che molti installer aggiungono a ogni aggiornamento (le sposta nel Cestino, così si possono recuperare).
 - Se vuoi, crea un punto di ripristino di Windows prima di iniziare.
 - Riconosce le app che winget non può aggiornare perché sul PC sono installate in modo diverso (per esempio solo per l'utente invece che per tutto il PC). Le mostra in grigio con la nota *"Si aggiorna da sola"*: di solito basta aprirle per aggiornarle.
+- Cerca anche i **driver nuovi** (scheda video, rete, audio, Bluetooth…) che Windows Update propone tra gli *aggiornamenti facoltativi*. Sono driver verificati da Microsoft, mostrati in lista con la versione installata e quella nuova. Per installarli serve avviare l'app come amministratore; alcuni chiedono un riavvio per completare.
 
 **2. Pulizia**
 
@@ -44,7 +45,7 @@ L'interfaccia segue il tema di Windows, chiaro o scuro.
 
 **Senza .exe:** scarica il codice e fai doppio clic su `Avvia Aggiornamento Pulito.bat`.
 
-Per pulire anche le voci di sistema e non dover confermare ogni installazione, usa il pulsante **Riavvia come amministratore** nell'app.
+Per aggiornare i driver, pulire anche le voci di sistema e non dover confermare ogni installazione, usa il pulsante **Riavvia come amministratore** nell'app.
 
 ## Requisiti
 

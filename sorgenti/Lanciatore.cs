@@ -11,8 +11,8 @@ using System.Windows.Forms;
 [assembly: AssemblyDescription("Aggiorna le applicazioni con winget e pulisce i file inutili")]
 [assembly: AssemblyProduct("Aggiornamento Pulito")]
 [assembly: AssemblyCopyright("Uso libero")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 
 static class Program
 {

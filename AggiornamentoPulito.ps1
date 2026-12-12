@@ -1,6 +1,7 @@
 ﻿<#
     Aggiornamento Pulito
-    Aggiorna le applicazioni installate tramite winget e rimuove i file inutili
+    Aggiorna le applicazioni installate tramite winget (e i driver tramite
+    Windows Update) e rimuove i file inutili
     lasciati indietro (installer scaricati, file temporanei, rapporti errori,
     icone nuove sul Desktop, cache degli aggiornamenti, Cestino).
 
@@ -36,6 +37,8 @@ public class UpdateItem : ObsItem {
     public string Available { get; set; }
     public bool SelfUpdate { get; set; }
     public string Note { get; set; }
+    public string Kind { get; set; }
+    public string IdText { get; set; }
 }
 public class CleanItem : ObsItem {
     private bool _sel; private string _size = "-"; private long _bytes;
@@ -329,8 +332,116 @@ $WorkerLib = {
         } catch { }
     }
 
+    # ---- driver: gli stessi che Windows propone in Windows Update > Aggiornamenti facoltativi
+    function Search-DriverUpdates([string]$Criteria = "IsInstalled=0 and Type='Driver' and IsHidden=0") {
+        $s = New-Object -ComObject Microsoft.Update.Session
+        $s.ClientApplicationID = 'Aggiornamento Pulito'
+        $r = $s.CreateUpdateSearcher().Search($Criteria)
+        $list = New-Object System.Collections.Generic.List[object]
+        foreach ($u in $r.Updates) { $list.Add($u) }
+        [pscustomobject]@{ Session = $s; Updates = $list }
+    }
+
+    function Get-DriverUpdates([string]$Criteria) {
+        $items = New-Object System.Collections.Generic.List[object]
+        try { $found = if ($Criteria) { Search-DriverUpdates $Criteria } else { Search-DriverUpdates } }
+        catch { Write-Log ("Ricerca driver non riuscita: {0}" -f $_.Exception.Message) 'warn'; return , $items.ToArray() }
+        if (-not $found.Updates.Count) { return , $items.ToArray() }
+
+        # versione installata: dal dispositivo che ha lo stesso ID hardware
+        $current = @{}
+        try {
+            $ver = @{}
+            foreach ($d in Get-CimInstance Win32_PnPSignedDriver -ErrorAction Stop) { if ($d.DeviceID -and $d.DriverVersion) { $ver[$d.DeviceID] = $d.DriverVersion } }
+            foreach ($e in Get-CimInstance Win32_PnPEntity -ErrorAction Stop) {
+                if (-not $ver.ContainsKey([string]$e.DeviceID)) { continue }
+                foreach ($h in @($e.HardwareID) + @($e.CompatibleID)) {
+                    if ($h -and -not $current.ContainsKey($h.ToLower())) { $current[$h.ToLower()] = $ver[[string]$e.DeviceID] }
+                }
+            }
+        } catch { }
+
+        foreach ($u in $found.Updates) {
+            $hw = ([string]$u.DriverHardwareID).ToLower()
+            $new = if ($u.Title -match '(\d+(\.\d+){1,3})\s*$') { $Matches[1] } else { try { '{0:dd/MM/yyyy}' -f [datetime]$u.DriverVerDate } catch { '-' } }
+            $cls = switch -Regex ([string]$u.DriverClass) {
+                '^Display' { 'video' } '^Net' { 'di rete' } '^Media|^AudioEndpoint' { 'audio' } '^Bluetooth' { 'Bluetooth' }
+                '^Printer' { 'stampante' } '^HIDClass|^Mouse|^Keyboard' { 'periferica' } '^Firmware' { 'firmware' }
+                '^System' { 'di sistema' } '^Camera|^Image' { 'fotocamera' } default { '' }
+            }
+            $items.Add([pscustomobject]@{
+                Kind      = 'driver'
+                Name      = $(if ($u.DriverModel) { [string]$u.DriverModel } else { [string]$u.Title })
+                Id        = [string]$u.Identity.UpdateID
+                Version   = $(if ($hw -and $current[$hw]) { $current[$hw] } else { '-' })
+                Available = $new
+                Note      = "Driver $cls".Trim()
+                IdText    = $(if ($u.DriverManufacturer) { [string]$u.DriverManufacturer } else { 'Windows Update' })
+            })
+        }
+        return , $items.ToArray()
+    }
+
+    function Get-WuErrorText($Err) {
+        $ex = $Err.Exception
+        while ($ex.InnerException -and $ex -isnot [Runtime.InteropServices.COMException]) { $ex = $ex.InnerException }
+        if ($ex -isnot [Runtime.InteropServices.COMException]) { return $Err.Exception.Message.Trim() }
+        $h = '0x{0:X8}' -f $ex.HResult
+        switch ($h) {
+            '0x80070005' { 'servono i permessi di amministratore' }
+            '0x80240044' { 'servono i permessi di amministratore' }
+            '0x8024001E' { 'Windows Update è stato interrotto' }
+            '0x80240016' { 'Windows Update sta già installando altro: riprova tra poco' }
+            default { "$($ex.Message.Trim()) ($h)" }
+        }
+    }
+
+    function Install-DriverUpdates($Drivers, [int]$Done, [int]$Total) {
+        $res = @{ Ok = 0; Fail = 0; Reboot = $false }
+        Set-Progress -1 'Collegamento a Windows Update...'
+        try { $found = Search-DriverUpdates }
+        catch { Write-Log ("Windows Update non risponde: {0}" -f (Get-WuErrorText $_)) 'error'; $res.Fail = $Drivers.Count; return $res }
+        $byId = @{}
+        foreach ($u in $found.Updates) { $byId[[string]$u.Identity.UpdateID] = $u }
+
+        foreach ($d in $Drivers) {
+            if ($sync.Cancel) { Write-Log 'Aggiornamenti interrotti su richiesta.' 'warn'; break }
+            Set-Progress (100 * $Done / $Total) ("Aggiornamento {0} di {1}: driver {2}" -f ($Done + 1), $Total, $d.Name)
+            $Done++
+            Write-Log ("Aggiorno il driver {0} ({1} -> {2})..." -f $d.Name, $d.Version, $d.Available)
+            $u = $byId[[string]$d.Id]
+            if (-not $u) { Write-Log '    Windows Update non lo propone più (forse è già installato).' 'warn'; continue }
+            try {
+                if (-not $u.EulaAccepted) { $u.AcceptEula() }
+                $coll = New-Object -ComObject Microsoft.Update.UpdateColl
+                [void]$coll.Add($u)
+                if (-not $u.IsDownloaded) {
+                    Write-Log '    Download in corso...'
+                    $dl = $found.Session.CreateUpdateDownloader()
+                    $dl.Updates = $coll
+                    $r = $dl.Download()
+                    if ($r.ResultCode -notin 2, 3) { throw "download non riuscito (codice $($r.ResultCode))" }
+                }
+                Write-Log '    Installazione in corso...'
+                $in = $found.Session.CreateUpdateInstaller()
+                try { $in.ForceQuiet = $true } catch { }
+                $in.Updates = $coll
+                $ur = $in.Install().GetUpdateResult(0)
+                if ($ur.ResultCode -in 2, 3) {
+                    $res.Ok++
+                    if ($ur.RebootRequired) { $res.Reboot = $true; Write-Log "$($d.Name): driver installato, serve un riavvio per completare." 'warn' }
+                    else { Write-Log "$($d.Name): driver aggiornato." 'ok' }
+                } else { throw ('installazione non riuscita (0x{0:X8})' -f $ur.HResult) }
+            } catch {
+                $res.Fail++
+                Write-Log ("{0}: driver non aggiornato ({1})." -f $d.Name, (Get-WuErrorText $_)) 'error'
+            }
+        }
+        $res
+    }
+
     function Invoke-Updates($Packages, $Opt) {
-        $ok = 0; $fail = 0; $self = 0; $removedIcons = 0
+        $ok = 0; $fail = 0; $self = 0; $removedIcons = 0; $reboot = $false
         if ($Opt.RestorePoint) {
             Set-Progress -1 'Creazione punto di ripristino...'
             Write-Log 'Creo un punto di ripristino...'
@@ -342,10 +453,12 @@ $WorkerLib = {
         }
 
         $iconsBefore = Get-DesktopShortcuts
+        $apps = @($Packages | Where-Object { $_.Kind -ne 'driver' })
+        $drivers = @($Packages | Where-Object { $_.Kind -eq 'driver' })
         $n = $Packages.Count
-        for ($i = 0; $i -lt $n; $i++) {
+        for ($i = 0; $i -lt $apps.Count; $i++) {
             if ($sync.Cancel) { Write-Log 'Aggiornamenti interrotti su richiesta.' 'warn'; break }
-            $pkg = $Packages[$i]
+            $pkg = $apps[$i]
             Set-Progress (100 * $i / $n) ("Aggiornamento {0} di {1}: {2}" -f ($i + 1), $n, $pkg.Name)
             Write-Log ("Aggiorno {0} ({1} -> {2})..." -f $pkg.Name, $pkg.Version, $pkg.Available)
             if ($pkg.Id.Contains([string][char]0x2026)) { Write-Log '    ID troncato da winget: aggiornamento saltato.' 'warn'; $fail++; continue }
@@ -363,6 +476,11 @@ $WorkerLib = {
             else { $fail++; Write-Log ("{0}: non aggiornata ({1})." -f $pkg.Name, (Get-WingetCodeText $r.ExitCode)) 'error' }
         }
 
+        if ($drivers.Count -and -not $sync.Cancel) {
+            $d = Install-DriverUpdates $drivers $apps.Count $n
+            $ok += $d.Ok; $fail += $d.Fail; $reboot = $d.Reboot
+        }
+
         if ($Opt.Shortcuts) {
             $new = @(Get-DesktopShortcuts | Where-Object { $iconsBefore -notcontains $_ })
             foreach ($f in $new) {
@@ -377,6 +495,7 @@ $WorkerLib = {
         if ($self) { $sum += ", $self da aggiornare aprendo l'app" }
         if ($fail) { $sum += ", $fail non riusciti" }
         Write-Log ($sum + '.') $(if ($fail) { 'warn' } else { 'ok' })
+        if ($reboot) { Write-Log 'Riavvia il PC per completare l''aggiornamento dei driver.' 'warn' }
 
         if ($Opt.AutoClean -and -not $sync.Cancel) { Invoke-Cleanup $Opt.CleanKeys }
     }
@@ -598,7 +717,7 @@ $WorkerLib = {
                     <DataTemplate><CheckBox IsChecked="{Binding Selected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/></DataTemplate>
                   </GridViewColumn.CellTemplate>
                 </GridViewColumn>
-                <GridViewColumn Header="Applicazione" Width="190">
+                <GridViewColumn Header="Applicazione / driver" Width="230">
                   <GridViewColumn.CellTemplate>
                     <DataTemplate>
                       <StackPanel>
@@ -606,14 +725,14 @@ $WorkerLib = {
                         <TextBlock x:Name="note" Text="{Binding Note}" FontSize="11" Foreground="{DynamicResource SubTextBrush}" TextTrimming="CharacterEllipsis"/>
                       </StackPanel>
                       <DataTemplate.Triggers>
-                        <DataTrigger Binding="{Binding SelfUpdate}" Value="False"><Setter TargetName="note" Property="Visibility" Value="Collapsed"/></DataTrigger>
+                        <DataTrigger Binding="{Binding Note}" Value="{x:Null}"><Setter TargetName="note" Property="Visibility" Value="Collapsed"/></DataTrigger>
                       </DataTemplate.Triggers>
                     </DataTemplate>
                   </GridViewColumn.CellTemplate>
                 </GridViewColumn>
                 <GridViewColumn Header="Versione attuale" Width="115" DisplayMemberBinding="{Binding Version}"/>
                 <GridViewColumn Header="Nuova versione" Width="115" DisplayMemberBinding="{Binding Available}"/>
-                <GridViewColumn Header="ID" Width="200" DisplayMemberBinding="{Binding Id}"/>
+                <GridViewColumn Header="ID / produttore" Width="170" DisplayMemberBinding="{Binding IdText}"/>
               </GridView>
             </ListView.View>
           </ListView>
@@ -699,11 +818,14 @@ function Add-Log([string]$Text, [string]$Level = 'info') {
 function Update-Counts {
     $sel = @($UpdItems | Where-Object Selected).Count
     $self = @($UpdItems | Where-Object SelfUpdate).Count
+    $drv = @($UpdItems | Where-Object Kind -eq 'driver').Count
     $real = $UpdItems.Count - $self
-    if ($UpdItems.Count -eq 0) { $ui.TxtUpdCount.Text = 'Tutte le applicazioni sono aggiornate.' }
+    if ($UpdItems.Count -eq 0) { $ui.TxtUpdCount.Text = 'Applicazioni e driver sono tutti aggiornati.' }
     elseif ($real -eq 0) { $ui.TxtUpdCount.Text = "Niente da aggiornare. $self si aggiornano da sole." }
     else {
-        $t = "$real aggiornamenti disponibili, $sel selezionati"
+        $t = "$real aggiornamenti disponibili"
+        if ($drv) { $t += $(if ($drv -eq 1) { ' (1 driver)' } else { " ($drv driver)" }) }
+        $t += ", $sel selezionati"
         if ($self) { $t += " · $self si aggiornano da sole" }
         $ui.TxtUpdCount.Text = $t
     }
@@ -770,7 +892,7 @@ if ($sync.IsAdmin) {
     $ui.BtnAdmin.Visibility = 'Collapsed'
 } else {
     $ui.AdminText.Text = 'Utente standard'
-    $ui.BtnAdmin.ToolTip = 'Evita le richieste di conferma per ogni app e sblocca tutte le voci di pulizia.'
+    $ui.BtnAdmin.ToolTip = 'Evita le richieste di conferma per ogni app, permette di aggiornare i driver e sblocca tutte le voci di pulizia.'
 }
 
 # ---------------------------------------------------------------- tema chiaro / scuro (segue Windows)
@@ -849,17 +971,25 @@ $timer.Add_Tick({
                     $selfMap = Get-SelfUpdateList
                     # prima quelle da aggiornare, in fondo quelle che si aggiornano da sole
                     $list = foreach ($u in $msg.Data) {
-                        [pscustomobject]@{ U = $u; Self = ($selfMap.ContainsKey($u.Id) -and $selfMap[$u.Id] -eq $u.Available) }
+                        $isDrv = $u.Kind -eq 'driver'
+                        [pscustomobject]@{ U = $u; Drv = $isDrv; Self = (-not $isDrv -and $selfMap.ContainsKey($u.Id) -and $selfMap[$u.Id] -eq $u.Available) }
                     }
-                    foreach ($e in ($list | Sort-Object Self, { $_.U.Name })) {
+                    # ordine: app, poi driver, in fondo le app che si aggiornano da sole
+                    foreach ($e in ($list | Sort-Object Self, Drv, { $_.U.Name })) {
                         $u = $e.U
                         $it = New-Object UpdateItem
                         $it.Name = $u.Name; $it.Id = $u.Id; $it.Version = $u.Version; $it.Available = $u.Available
                         $it.SelfUpdate = $e.Self
+                        $it.Kind = if ($e.Drv) { 'driver' } else { 'app' }
+                        $it.IdText = if ($e.Drv) { $u.IdText } else { $u.Id }
                         if ($e.Self) {
                             $it.Note = 'Si aggiorna da sola: aprila'
                             $it.Selected = $false
+                        } elseif ($e.Drv -and -not $sync.IsAdmin) {
+                            $it.Note = $u.Note + ' · serve amministratore'
+                            $it.Selected = $false
                         } else {
+                            if ($e.Drv) { $it.Note = $u.Note }
                             $it.Selected = [bool]$ui.ChkAll.IsChecked
                         }
                         $it.add_PropertyChanged({ Update-Counts })
@@ -893,8 +1023,12 @@ $RefreshAction = @'
 Set-Progress -1 'Ricerca aggiornamenti...'
 Write-Log 'Cerco aggiornamenti con winget...'
 $u = Get-AvailableUpdates
-Send-Msg 'updates' @($u)
-Write-Log ("Trovati {0} aggiornamenti." -f $u.Count)
+Write-Log ("Trovati {0} aggiornamenti di applicazioni." -f $u.Count)
+Set-Progress -1 'Ricerca driver...'
+Write-Log 'Cerco driver nuovi con Windows Update...'
+$d = Get-DriverUpdates
+Write-Log ("Trovati {0} aggiornamenti di driver." -f $d.Count)
+Send-Msg 'updates' (@($u) + @($d))
 Set-Progress -1 'Analisi spazio...'
 Send-Sizes
 '@
@@ -910,7 +1044,11 @@ $ui.BtnClean.Add_Click({
 })
 
 $ui.BtnUpdate.Add_Click({
-    $pk = @($UpdItems | Where-Object Selected | ForEach-Object { @{ Name = $_.Name; Id = $_.Id; Version = $_.Version; Available = $_.Available } })
+    $pk = @($UpdItems | Where-Object Selected | ForEach-Object { @{ Name = $_.Name; Id = $_.Id; Version = $_.Version; Available = $_.Available; Kind = $_.Kind } })
+    if (-not $sync.IsAdmin -and ($pk | Where-Object { $_.Kind -eq 'driver' })) {
+        Add-Log 'I driver si possono aggiornare solo come amministratore: premi "Riavvia come amministratore". Per ora li salto.' 'warn'
+        $pk = @($pk | Where-Object { $_.Kind -ne 'driver' })
+    }
     if (-not $pk.Count) { return }
     $keys = Get-SelectedCleanKeys
     $auto = [bool]$ui.ChkAutoClean.IsChecked
@@ -937,7 +1075,8 @@ $ui.BtnCancel.Add_Click({
 $ui.ChkAll.Add_Click({
     $v = [bool]$ui.ChkAll.IsChecked
     # "Seleziona tutti" non spunta le app che si aggiornano da sole (si possono comunque spuntare a mano)
-    foreach ($i in $UpdItems) { $i.Selected = $v -and -not $i.SelfUpdate }
+    # né i driver se non si è amministratore
+    foreach ($i in $UpdItems) { $i.Selected = $v -and -not $i.SelfUpdate -and ($sync.IsAdmin -or $i.Kind -ne 'driver') }
 })
 
 $ui.BtnAdmin.Add_Click({
