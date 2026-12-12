@@ -506,7 +506,7 @@ $WorkerLib = {
 [xml]$xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Aggiornamento Pulito" Width="1080" Height="760" MinWidth="900" MinHeight="600"
+        Title="Aggiornamento Pulito" Width="1160" Height="760" MinWidth="900" MinHeight="600"
         WindowStartupLocation="CenterScreen" Background="{DynamicResource BgBrush}"
         FontFamily="Segoe UI" FontSize="13" Foreground="{DynamicResource TextBrush}">
   <Window.Resources>
@@ -687,9 +687,9 @@ $WorkerLib = {
     <!-- Contenuto -->
     <Grid Grid.Row="1">
       <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="3*"/>
+        <ColumnDefinition Width="5*"/>
         <ColumnDefinition Width="16"/>
-        <ColumnDefinition Width="2*"/>
+        <ColumnDefinition Width="3*"/>
       </Grid.ColumnDefinitions>
 
       <Border Grid.Column="0" Style="{StaticResource Card}">
@@ -717,7 +717,7 @@ $WorkerLib = {
                     <DataTemplate><CheckBox IsChecked="{Binding Selected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/></DataTemplate>
                   </GridViewColumn.CellTemplate>
                 </GridViewColumn>
-                <GridViewColumn Header="Applicazione / driver" Width="230">
+                <GridViewColumn Header="Applicazione / driver" Width="220">
                   <GridViewColumn.CellTemplate>
                     <DataTemplate>
                       <StackPanel>
@@ -730,9 +730,9 @@ $WorkerLib = {
                     </DataTemplate>
                   </GridViewColumn.CellTemplate>
                 </GridViewColumn>
-                <GridViewColumn Header="Versione attuale" Width="115" DisplayMemberBinding="{Binding Version}"/>
-                <GridViewColumn Header="Nuova versione" Width="115" DisplayMemberBinding="{Binding Available}"/>
-                <GridViewColumn Header="ID / produttore" Width="170" DisplayMemberBinding="{Binding IdText}"/>
+                <GridViewColumn Header="Versione attuale" Width="110" DisplayMemberBinding="{Binding Version}"/>
+                <GridViewColumn Header="Nuova versione" Width="110" DisplayMemberBinding="{Binding Available}"/>
+                <GridViewColumn Header="ID / produttore" Width="150" DisplayMemberBinding="{Binding IdText}"/>
               </GridView>
             </ListView.View>
           </ListView>
